@@ -1568,6 +1568,34 @@ UBOOT_TARGETS := \
 	mt7988_rfb-nor \
 	mt7988_rfb-emmc \
 	mt7988_rfb-sd
+# BEGIN local RAX3000Me 256MiB NAND v1
+define U-Boot/mt7981_cmcc_rax3000me-nand-256m
+  NAME:=CMCC RAX3000Me (256MiB NAND)
+  BUILD_SUBTARGET:=filogic
+  BUILD_DEVICES:=cmcc_rax3000me-256m
+  UBOOT_CONFIG:=mt7981_cmcc_rax3000me-nand-256m
+  UBOOT_IMAGE:=u-boot.fip
+  BL2_BOOTDEV:=spim-nand
+  BL2_SOC:=mt7981
+  BL2_DDRTYPE:=ddr4
+  DEPENDS:=+trusted-firmware-a-mt7981-spim-nand-ddr4
+endef
+UBOOT_TARGETS += mt7981_cmcc_rax3000me-nand-256m
+# END local RAX3000Me 256MiB NAND v1
+# BEGIN local RAX3000M 256MiB NAND v1
+define U-Boot/mt7981_cmcc_rax3000m-nand-256m
+  NAME:=CMCC RAX3000M (256MiB NAND)
+  BUILD_SUBTARGET:=filogic
+  BUILD_DEVICES:=cmcc_rax3000m-256m
+  UBOOT_CONFIG:=mt7981_cmcc_rax3000m-nand-256m
+  UBOOT_IMAGE:=u-boot.fip
+  BL2_BOOTDEV:=spim-nand
+  BL2_SOC:=mt7981
+  BL2_DDRTYPE:=ddr4
+  DEPENDS:=+trusted-firmware-a-mt7981-spim-nand-ddr4
+endef
+UBOOT_TARGETS += mt7981_cmcc_rax3000m-nand-256m
+# END local RAX3000M 256MiB NAND v1
 
 UBOOT_CUSTOMIZE_CONFIG := \
 	--disable TOOLS_KWBIMAGE \

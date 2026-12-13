@@ -1014,6 +1014,18 @@ define Device/cmcc_rax3000m
   ARTIFACT/nand-bl31-uboot.fip := mt7981-bl31-uboot cmcc_rax3000m-nand
 endef
 TARGET_DEVICES += cmcc_rax3000m
+# BEGIN local RAX3000M 256MiB NAND v1
+define Device/cmcc_rax3000m-256m
+  $(call Device/cmcc_rax3000m)
+  DEVICE_MODEL := RAX3000M
+  DEVICE_VARIANT := 256MiB NAND mod
+  DEVICE_DTS_OVERLAY := mt7981b-cmcc-rax3000m-nand-256m
+  SUPPORTED_DEVICES := cmcc,rax3000m
+  ARTIFACTS := nand-preloader.bin nand-bl31-uboot.fip
+  ARTIFACT/nand-bl31-uboot.fip := mt7981-bl31-uboot cmcc_rax3000m-nand-256m
+endef
+TARGET_DEVICES += cmcc_rax3000m-256m
+# END local RAX3000M 256MiB NAND v1
 
 define Device/cmcc_rax3000me
   DEVICE_VENDOR := CMCC
@@ -1035,6 +1047,24 @@ define Device/cmcc_rax3000me
   ARTIFACT/nand-ddr4-bl31-uboot.fip := mt7981-bl31-uboot cmcc_rax3000me-nand-ddr4
 endef
 TARGET_DEVICES += cmcc_rax3000me
+# BEGIN local RAX3000Me 256MiB NAND v1
+define Device/cmcc_rax3000me-256m
+  DEVICE_MODEL := RAX3000Me
+  DEVICE_VARIANT := 256MiB NAND mod
+  DEVICE_DTS := mt7981b-cmcc-rax3000me-256m
+  $(call Device/cmcc_rax3000m_common)
+  # The common recipe ships the 114MiB nand overlay, which would override the
+  # ubi partition back to 0x7200000. The base DTS already carries the 256MiB
+  # layout, so only keep the no-usb overlay (it is idempotent) to match the
+  # stock U-Boot bootconf.
+  DEVICE_DTS_OVERLAY := mt7981b-cmcc-rax3000me-nousb
+  SUPPORTED_DEVICES := cmcc,rax3000me
+  ARTIFACTS := nand-preloader.bin nand-bl31-uboot.fip
+  ARTIFACT/nand-preloader.bin := mt7981-bl2 spim-nand-ddr4
+  ARTIFACT/nand-bl31-uboot.fip := mt7981-bl31-uboot cmcc_rax3000me-nand-256m
+endef
+TARGET_DEVICES += cmcc_rax3000me-256m
+# END local RAX3000Me 256MiB NAND v1
 
 define Device/comfast_cf-e393ax
   DEVICE_VENDOR := COMFAST
