@@ -1,0 +1,141 @@
+diff --git a/mt_wifi/embedded/include/security/sec.h b/mt_wifi/embedded/include/security/sec.h
+index fceb39a..6c7d426 100644
+--- a/mt_wifi/embedded/include/security/sec.h
++++ b/mt_wifi/embedded/include/security/sec.h
+@@ -186,6 +186,30 @@ VOID store_pmkid_cache_in_sec_config(
+ 	IN MAC_TABLE_ENTRY *pEntry,
+ 	IN INT32 cache_idx);
+ 
++/* PMK lifecycle helpers.  All of them fail closed. */
++BOOLEAN sec_pmk_set(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN const UCHAR *pmk,
++	IN UINT8 len,
++	IN UINT8 source);
++
++VOID sec_pmk_commit(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT8 len,
++	IN UINT8 source);
++
++VOID sec_pmk_clear(
++	IN struct _SECURITY_CONFIG *pSecConfig);
++
++BOOLEAN sec_pmk_is_valid(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT32 akm);
++
++BOOLEAN sec_pmk_matches_session(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT32 akm,
++	IN UINT32 gen);
++
+ VOID process_pmkid(
+ 	RTMP_ADAPTER *pAd,
+ 	struct wifi_dev *wdev,
+diff --git a/mt_wifi/embedded/security/cmm_sec.c b/mt_wifi/embedded/security/cmm_sec.c
+index 36eda11..745bac5 100644
+--- a/mt_wifi/embedded/security/cmm_sec.c
++++ b/mt_wifi/embedded/security/cmm_sec.c
+@@ -3717,6 +3717,101 @@ VOID process_pmkid(
+ 	}
+ }
+ 
++static UINT8 sec_pmk_expected_len(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT32 akm)
++{
++	if (!pSecConfig)
++		return LEN_PMK;
++
++	if (IS_AKM_SHA384(akm) || (pSecConfig->key_deri_alg == SEC_KEY_DERI_SHA384))
++		return LEN_PMK_SHA384;
++
++	return LEN_PMK;
++}
++
++BOOLEAN sec_pmk_set(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN const UCHAR *pmk,
++	IN UINT8 len,
++	IN UINT8 source)
++{
++	if (!pSecConfig || !pmk || len == 0 || len > LEN_MAX_PMK)
++		return FALSE;
++
++	if (source == SEC_PMK_SOURCE_NONE)
++		return FALSE;
++
++	if (pSecConfig->PMK != pmk) {
++		NdisZeroMemory(pSecConfig->PMK, LEN_MAX_PMK);
++		NdisMoveMemory(pSecConfig->PMK, (UCHAR *)pmk, len);
++	} else if (len < LEN_MAX_PMK) {
++		NdisZeroMemory(pSecConfig->PMK + len, LEN_MAX_PMK - len);
++	}
++
++	pSecConfig->pmk_len = len;
++	pSecConfig->pmk_source = source;
++	pSecConfig->pmk_valid = TRUE;
++	pSecConfig->pmk_gen++;
++
++	return TRUE;
++}
++
++VOID sec_pmk_commit(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT8 len,
++	IN UINT8 source)
++{
++	if (!pSecConfig || len == 0 || len > LEN_MAX_PMK ||
++	    source == SEC_PMK_SOURCE_NONE)
++		return;
++
++	pSecConfig->pmk_len = len;
++	pSecConfig->pmk_source = source;
++	pSecConfig->pmk_valid = TRUE;
++	pSecConfig->pmk_gen++;
++}
++
++VOID sec_pmk_clear(
++	IN struct _SECURITY_CONFIG *pSecConfig)
++{
++	if (!pSecConfig)
++		return;
++
++	NdisZeroMemory(pSecConfig->PMK, LEN_MAX_PMK);
++	pSecConfig->pmk_valid = FALSE;
++	pSecConfig->pmk_len = 0;
++	pSecConfig->pmk_source = SEC_PMK_SOURCE_NONE;
++	pSecConfig->pmk_gen++;
++}
++
++BOOLEAN sec_pmk_is_valid(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT32 akm)
++{
++	if (!pSecConfig || !pSecConfig->pmk_valid)
++		return FALSE;
++
++	if (pSecConfig->pmk_source == SEC_PMK_SOURCE_NONE)
++		return FALSE;
++
++	if (pSecConfig->pmk_len != sec_pmk_expected_len(pSecConfig, akm))
++		return FALSE;
++
++	return TRUE;
++}
++
++BOOLEAN sec_pmk_matches_session(
++	IN struct _SECURITY_CONFIG *pSecConfig,
++	IN UINT32 akm,
++	IN UINT32 gen)
++{
++	if (!sec_pmk_is_valid(pSecConfig, akm))
++		return FALSE;
++
++	return (pSecConfig->pmk_gen == gen);
++}
++
+ VOID store_pmkid_cache_in_sec_config(
+ 	IN RTMP_ADAPTER *pAd,
+ 	IN MAC_TABLE_ENTRY *pEntry,

@@ -1,0 +1,25 @@
+diff --git a/mt_wifi/embedded/security/cmm_wpa.c b/mt_wifi/embedded/security/cmm_wpa.c
+index ad2aa13..c0a5e4e 100644
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -7534,6 +7534,20 @@ static VOID WpaEAPOLKeyAction(
+ 	pSecConfig = &pEntry->SecConfig;
+ 	pHandshake4Way = &pSecConfig->Handshake;
+ 
++	/* Role consistency: the Ack bit identifies Authenticator frames.  An AP
++	 * must not process Authenticator frames, and a STA must not process
++	 * Supplicant frames, even if the peer MAC is known.
++	 */
++	if (pEntry->wdev) {
++		if ((pEntry->wdev->wdev_type == WDEV_TYPE_AP && peerKeyInfo.KeyAck) ||
++		    (pEntry->wdev->wdev_type == WDEV_TYPE_STA && !peerKeyInfo.KeyAck)) {
++			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++				 "drop EAPOL-Key with inconsistent role from "MACSTR"\n",
++				 MAC2STR(pHeader->Addr2));
++			return;
++		}
++	}
++
+ 	/* The value 1 shall be used for all EAPOL-Key frames to and from a STA when */
+ 	/* neither the group nor pairwise ciphers are CCMP for Key Descriptor 1.*/
+ 	if (IS_CIPHER_TKIP(pSecConfig->PairwiseCipher) && (peerKeyInfo.KeyDescVer != KEY_DESC_TKIP)) {

@@ -1,0 +1,114 @@
+diff --git a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+index 2d30caf..461f962 100644
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -836,6 +836,8 @@ static USHORT APBuildAssociation
+ 		/* STA Link up Handler */
+ 		LinkTestStaLinkUpHandler(pAd, pEntry);
+ #endif /* LINK_TEST_SUPPORT */
++	} else if (pEntry) {
++		sec_pmk_clear(&pEntry->SecConfig);
+ 	}
+ 
+ 	return StatusCode;
+diff --git a/mt_wifi/embedded/include/security/sec.h b/mt_wifi/embedded/include/security/sec.h
+index 6c7d426..4a11688 100644
+--- a/mt_wifi/embedded/include/security/sec.h
++++ b/mt_wifi/embedded/include/security/sec.h
+@@ -210,6 +210,9 @@ BOOLEAN sec_pmk_matches_session(
+ 	IN UINT32 akm,
+ 	IN UINT32 gen);
+ 
++BOOLEAN sec_pmk_recover_cache(
++	IN struct _SECURITY_CONFIG *pSecConfig);
++
+ VOID process_pmkid(
+ 	RTMP_ADAPTER *pAd,
+ 	struct wifi_dev *wdev,
+diff --git a/mt_wifi/embedded/security/cmm_sec.c b/mt_wifi/embedded/security/cmm_sec.c
+index 9989159..162896b 100644
+--- a/mt_wifi/embedded/security/cmm_sec.c
++++ b/mt_wifi/embedded/security/cmm_sec.c
+@@ -3813,6 +3813,24 @@ BOOLEAN sec_pmk_matches_session(
+ 	return (pSecConfig->pmk_gen == gen);
+ }
+ 
++BOOLEAN sec_pmk_recover_cache(
++	IN struct _SECURITY_CONFIG *pSecConfig)
++{
++	UINT8 len;
++
++	if (!pSecConfig || !pSecConfig->pmkid || !pSecConfig->pmk_cache)
++		return FALSE;
++
++	len = pSecConfig->pmk_len;
++	if (len == 0 || len > LEN_MAX_PMK)
++		len = LEN_PMK;
++
++	NdisMoveMemory(pSecConfig->PMK, pSecConfig->pmk_cache, len);
++	sec_pmk_commit(pSecConfig, len, SEC_PMK_SOURCE_PMKSA);
++
++	return TRUE;
++}
++
+ VOID store_pmkid_cache_in_sec_config(
+ 	IN RTMP_ADAPTER *pAd,
+ 	IN MAC_TABLE_ENTRY *pEntry,
+diff --git a/mt_wifi/embedded/security/cmm_wpa.c b/mt_wifi/embedded/security/cmm_wpa.c
+index 1255531..ad2aa13 100644
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -5265,6 +5265,12 @@ VOID WPABuildPairMsg1(
+ 
+ #endif /* DOT11W_PMF_SUPPORT */
+ #endif
++	if (!sec_pmk_is_valid(pSecConfig, pSecConfig->AKMMap)) {
++		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++			"drop msg1: PMK is not valid\n");
++		os_free_mem(mpool);
++		return;
++	}
+ 	/* Make outgoing frame: Authenticator send to Supplicant */
+ 	MAKE_802_3_HEADER(Header802_3, pHandshake4Way->SAddr, pHandshake4Way->AAddr, EAPOL);
+ 	tr_entry = &tr_ctl->tr_entry[pEntry->wcid];
+@@ -5316,6 +5322,12 @@ VOID WPABuildPairMsg2(
+ 	pHandshake4Way = &pSecConfig->Handshake;
+ 	pEapolFrame = (PEAPOL_PACKET)mpool;
+ 	NdisZeroMemory(pEapolFrame, TX_EAPOL_BUFFER);
++	if (!sec_pmk_is_valid(pSecConfig, pSecConfig->AKMMap)) {
++		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++			"drop msg2: PMK is not valid\n");
++		os_free_mem(mpool);
++		return;
++	}
+ 	/* Construct EAPoL message - Pairwise Msg 2*/
+ 	/*  EAPOL-Key(0,1,0,0,P,0,0,SNonce,MIC,DataKD_M2)*/
+ 	WPAConstructEapolMsg(pEntry,
+@@ -5613,6 +5625,12 @@ VOID WPABuildPairMsg4(
+ 	pHandshake4Way = &pSecConfig->Handshake;
+ 	pEapolFrame = (PEAPOL_PACKET)mpool;
+ 	NdisZeroMemory(pEapolFrame, TX_EAPOL_BUFFER);
++	if (!sec_pmk_is_valid(pSecConfig, pSecConfig->AKMMap)) {
++		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++			"drop msg4: PMK is not valid\n");
++		os_free_mem(mpool);
++		return;
++	}
+ 	/* Construct EAPoL message - Pairwise Msg 4*/
+ 	WPAConstructEapolMsg(pEntry,
+ 						 EAPOL_PAIR_MSG_4,
+@@ -6107,6 +6125,14 @@ VOID PeerPairMsg1Action(
+ 		return;
+ 	}
+ 
++	if (!sec_pmk_is_valid(pSecConfig, pSecConfig->AKMMap))
++		sec_pmk_recover_cache(pSecConfig);
++	if (!sec_pmk_is_valid(pSecConfig, pSecConfig->AKMMap)) {
++		MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++			"drop received msg1: PMK is not valid\n");
++		return;
++	}
++
+ #ifdef CONFIG_MAP_SUPPORT
+ #ifdef MAP_R3
+ 	if (IS_MAP_ENABLE(pAd) &&

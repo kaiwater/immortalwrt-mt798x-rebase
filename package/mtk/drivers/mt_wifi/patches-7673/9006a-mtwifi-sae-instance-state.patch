@@ -1,0 +1,223 @@
+diff --git a/mt_wifi/embedded/include/security/sae.h b/mt_wifi/embedded/include/security/sae.h
+index ea5b8c6..ac91756 100644
+--- a/mt_wifi/embedded/include/security/sae.h
++++ b/mt_wifi/embedded/include/security/sae.h
+@@ -159,6 +159,13 @@ UCHAR sae_get_pmk_cache(
+ 	OUT UCHAR *pmkid,
+ 	OUT UCHAR *pmk);
+ 
++BOOLEAN sae_get_pmk_for_assoc(
++	IN SAE_CFG *pSaeCfg,
++	IN UCHAR *own_mac,
++	IN UCHAR *peer_mac,
++	OUT UCHAR *pmk,
++	OUT UINT32 *auth_gen);
++
+ 
+ VOID sae_parse_commit_token_req(
+ 	IN SAE_INSTANCE * pSaeIns,
+diff --git a/mt_wifi/embedded/include/security/sae_cmm.h b/mt_wifi/embedded/include/security/sae_cmm.h
+index b0f4878..d0ac80d 100644
+--- a/mt_wifi/embedded/include/security/sae_cmm.h
++++ b/mt_wifi/embedded/include/security/sae_cmm.h
+@@ -385,6 +385,9 @@ struct __SAE_INSTANCE {
+ 	/************************************************/
+ 	UCHAR valid;
+ 	UCHAR removable;
++	UINT32 auth_gen;
++	ULONG accepted_at;
++	UCHAR consumed;
+ 	RALINK_TIMER_STRUCT sae_retry_timer;
+ 	/* Each instance of the protocol is identified by a tuple consisting of the local MAC address and the peer MAC address */
+ 	UCHAR own_mac[MAC_ADDR_LEN];
+@@ -415,6 +418,7 @@ struct __SAE_CFG {
+ 	NDIS_SPIN_LOCK sae_cfg_lock;
+ 	UINT32 comeback_idx;
+ 	UINT32 comeback_pending_idx[288];
++	UINT32 auth_gen;
+ };
+ 
+ typedef struct __BIG_INTEGER_EC_POINT {
+diff --git a/mt_wifi/embedded/security/sae.c b/mt_wifi/embedded/security/sae.c
+index 4aa8d9e..db9d7e2 100644
+--- a/mt_wifi/embedded/security/sae.c
++++ b/mt_wifi/embedded/security/sae.c
+@@ -2,6 +2,8 @@
+ #include "rt_config.h"
+ #include "security/ecc.h"
+ 
++#define SAE_ACCEPTED_TIMEOUT	(300 * OS_HZ)
++
+ BUILD_TIMER_FUNCTION(sae_auth_retransmit);
+ 
+ const SAE_GROUP_OP ecc_group_op = {
+@@ -375,14 +377,28 @@ VOID delete_saeinstance_entry(
+ {
+ 	UINT32 i;
+ 	SAE_INSTANCE *pSaeIns = NULL;
++	UCHAR *bssid = NULL;
+ 	UINT16 wtbl_max_num = WTBL_MAX_NUM(pSaeCfg->pAd);
+ 
++	if (!pSaeCfg || !pEntry)
++		return;
++
++	if (pEntry->wdev)
++		bssid = pEntry->wdev->bssid;
++
+ 	for (i = 0; i < wtbl_max_num; i++) {
+ 		pSaeIns = &pSaeCfg->sae_ins[i];
+-		if (NdisEqualMemory(pSaeIns->peer_mac, pEntry->Addr, MAC_ADDR_LEN)) {
+-			delete_sae_instance(pSaeIns);
+-			break;
+-		}
++		if (pSaeIns->valid == FALSE)
++			continue;
++
++		if (!NdisEqualMemory(pSaeIns->peer_mac, pEntry->Addr, MAC_ADDR_LEN))
++			continue;
++
++		if (bssid && !NdisEqualMemory(pSaeIns->bssid, bssid, MAC_ADDR_LEN))
++			continue;
++
++		delete_sae_instance(pSaeIns);
++		break;
+ 	}
+ }
+ 
+@@ -584,17 +600,38 @@ UCHAR set_sae_instance_removable(
+ 	IN UCHAR *own_mac,
+ 	IN UCHAR *peer_mac)
+ {
+-	SAE_INSTANCE *pSaeIns = search_sae_instance(pSaeCfg, own_mac, peer_mac);
++	SAE_INSTANCE *pSaeIns = NULL;
++	UINT32 i;
++	UINT16 wtbl_max_num = 0;
+ 
+ 	MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_DEBUG,
+ 			 "%s:OM="MACSTR", PM="MACSTR"\n",
+ 			 __func__, MAC2STR(own_mac), MAC2STR(peer_mac));
+ 
+-	if (pSaeIns == NULL)
++	if (!pSaeCfg || !own_mac || !peer_mac)
+ 		return FALSE;
+ 
+-	pSaeIns->removable = TRUE;
+-	return TRUE;
++	wtbl_max_num = WTBL_MAX_NUM(pSaeCfg->pAd);
++	NdisAcquireSpinLock(&pSaeCfg->sae_cfg_lock);
++	for (i = 0; i < wtbl_max_num; i++) {
++		if (pSaeCfg->sae_ins[i].valid == FALSE)
++			continue;
++
++		if (RTMPEqualMemory(pSaeCfg->sae_ins[i].own_mac, own_mac, MAC_ADDR_LEN) &&
++		    RTMPEqualMemory(pSaeCfg->sae_ins[i].peer_mac, peer_mac, MAC_ADDR_LEN)) {
++			pSaeIns = &pSaeCfg->sae_ins[i];
++			break;
++		}
++	}
++
++	if (pSaeIns) {
++		pSaeIns->removable = TRUE;
++		pSaeIns->consumed = TRUE;
++		pSaeIns->accepted_at = 0;
++	}
++	NdisReleaseSpinLock(&pSaeCfg->sae_cfg_lock);
++
++	return (pSaeIns != NULL);
+ }
+ 
+ VOID sae_ins_init(
+@@ -631,6 +668,9 @@ VOID sae_ins_init(
+ 	pSaeIns->support_group_idx = 0;
+ 	pSaeIns->same_mac_ins = NULL;
+ 	pSaeIns->removable = FALSE;
++	pSaeIns->consumed = FALSE;
++	pSaeIns->accepted_at = 0;
++	pSaeIns->auth_gen = ++pSaeCfg->auth_gen;
+ }
+ 
+ /* partial */
+@@ -1091,6 +1131,8 @@ UCHAR sae_handle_auth(
+ 			  * comment: But, parsing anti-clogging token needs group info, so always create instance first
+ 			  */
+ 			SAE_INSTANCE *pPreSaeIns = pSaeIns;
++			if (pPreSaeIns && pPreSaeIns->state == SAE_ACCEPTED)
++				pPreSaeIns->consumed = TRUE;
+ 			pSaeIns = create_sae_instance(pAd, pSaeCfg, Fr->Hdr.Addr1, Fr->Hdr.Addr2,
+ 						Fr->Hdr.Addr3, psk, pwd_id_list_head, sae_cap->pwd_id_only);
+ 			*Instance_created = 1;
+@@ -1467,6 +1509,8 @@ USHORT sae_sm_step(
+ 		}
+ 
+ 		SET_ACCEPTED_STATE(pSaeIns);
++		pSaeIns->consumed = FALSE;
++		NdisGetSystemUpTime(&pSaeIns->accepted_at);
+ 		/* ellis todo: t1 (key expiry) timer shall be set, and the protocol instance shall transition to Accepted state */
+ 		/* auth done */
+ 		break;
+@@ -1539,6 +1583,30 @@ UCHAR sae_get_pmk_cache(
+ 		return FALSE;
+ 	}
+ 
++	if (pSaeIns->consumed) {
++		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_INFO,
++			 "%s(): instance already consumed\n", __func__);
++		return FALSE;
++	}
++
++	if (pSaeIns->accepted_at) {
++		ULONG now = 0;
++
++		NdisGetSystemUpTime(&now);
++		if ((now - pSaeIns->accepted_at) > SAE_ACCEPTED_TIMEOUT) {
++			MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_INFO,
++				 "%s(): accepted instance expired\n", __func__);
++			return FALSE;
++		}
++	}
++
++	if (!RTMPEqualMemory(pSaeIns->bssid, own_mac, MAC_ADDR_LEN) &&
++	    !RTMPEqualMemory(pSaeIns->bssid, peer_mac, MAC_ADDR_LEN)) {
++		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,
++			 "%s(): instance belongs to another BSS\n", __func__);
++		return FALSE;
++	}
++
+ 	if (pSaeIns->state != SAE_ACCEPTED
+ 		|| !pSaeIns->own_commit_scalar
+ 		|| !pSaeIns->peer_commit_scalar) {
+@@ -1562,6 +1630,34 @@ UCHAR sae_get_pmk_cache(
+ 	return TRUE;
+ }
+ 
++BOOLEAN sae_get_pmk_for_assoc(
++	IN SAE_CFG *pSaeCfg,
++	IN UCHAR *own_mac,
++	IN UCHAR *peer_mac,
++	OUT UCHAR *pmk,
++	OUT UINT32 *auth_gen)
++{
++	SAE_INSTANCE *pSaeIns = search_sae_instance(pSaeCfg, own_mac, peer_mac);
++	ULONG now = 0;
++
++	if (!pSaeIns || pSaeIns->state != SAE_ACCEPTED || pSaeIns->consumed)
++		return FALSE;
++
++	if (pSaeIns->accepted_at) {
++		NdisGetSystemUpTime(&now);
++		if ((now - pSaeIns->accepted_at) > SAE_ACCEPTED_TIMEOUT)
++			return FALSE;
++	}
++
++	if (pmk)
++		NdisMoveMemory(pmk, pSaeIns->pmk, LEN_PMK);
++
++	if (auth_gen)
++		*auth_gen = pSaeIns->auth_gen;
++
++	return TRUE;
++}
++
+ static int comeback_token_hash(SAE_CFG *SaeCfg, SAE_INSTANCE *pSaeIns,
+ 	UINT32 *idx)
+ {

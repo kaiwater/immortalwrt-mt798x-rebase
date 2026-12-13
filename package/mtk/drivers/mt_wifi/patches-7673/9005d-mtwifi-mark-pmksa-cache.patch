@@ -1,0 +1,58 @@
+diff --git a/mt_wifi/embedded/security/cmm_sec.c b/mt_wifi/embedded/security/cmm_sec.c
+index bec7907..9989159 100644
+--- a/mt_wifi/embedded/security/cmm_sec.c
++++ b/mt_wifi/embedded/security/cmm_sec.c
+@@ -3835,8 +3835,7 @@ VOID store_pmkid_cache_in_sec_config(
+ #ifdef CONFIG_AP_SUPPORT
+ 				pEntry->SecConfig.pmkid = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMKID;
+ 				pEntry->SecConfig.pmk_cache = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMK;
+-				pEntry->SecConfig.pmk_len = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].pmk_len ?
+-					pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].pmk_len : LEN_PMK;
++				pEntry->SecConfig.pmk_len = LEN_PMK;
+ #endif
+ #ifdef CONFIG_STA_SUPPORT
+ 			{
+@@ -3845,6 +3844,8 @@ VOID store_pmkid_cache_in_sec_config(
+ 				if (pStaCfg) {
+ 					pEntry->SecConfig.pmkid = pStaCfg->SavedPMK[cache_idx].PMKID;
+ 					pEntry->SecConfig.pmk_cache = pStaCfg->SavedPMK[cache_idx].PMK;
++					pEntry->SecConfig.pmk_len = pStaCfg->SavedPMK[cache_idx].pmk_len ?
++						pStaCfg->SavedPMK[cache_idx].pmk_len : LEN_PMK;
+ 				} else
+ 					MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+ 							"pStaCfg is null\n");
+diff --git a/mt_wifi/embedded/security/cmm_wpa.c b/mt_wifi/embedded/security/cmm_wpa.c
+index a8da724..1255531 100644
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -5194,6 +5194,7 @@ VOID WPABuildPairMsg1(
+ 		key_data_ptr[5] = 0x04;
+ 		NdisMoveMemory(key_data_ptr + 6, pSecConfig->pmkid, LEN_PMKID);
+ 		NdisMoveMemory(&pSecConfig->PMK, pSecConfig->pmk_cache, pmk_len);
++		sec_pmk_commit(pSecConfig, pmk_len, SEC_PMK_SOURCE_PMKSA);
+ 		key_data_ptr[1] = 0x14;/* 4+LEN_PMKID*/
+ 		INC_UINT16_TO_ARRARY(key_data_len_ptr, 6 + LEN_PMKID);
+ 		INC_UINT16_TO_ARRARY(pEapolFrame->Body_Len, 6 + LEN_PMKID);
+@@ -5252,6 +5253,7 @@ VOID WPABuildPairMsg1(
+ 		} else {
+ 			NdisMoveMemory(key_data_ptr + 6, pSecConfig->pmkid, LEN_PMKID);
+ 			NdisMoveMemory(&pSecConfig->PMK, pSecConfig->pmk_cache, LEN_PMK);
++			sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PMKSA);
+ 			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_INFO,
+ 					" PMKID found for WPA2PSK/WPA3PSK\n");
+ 		}
+@@ -6156,12 +6158,14 @@ VOID PeerPairMsg1Action(
+ 		if (is_pmkid_cache_in_sec_config(pSecConfig)) {
+ 			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_INFO, "PMKID cached copy PMK from it\n");
+ 			NdisMoveMemory(pSecConfig->PMK, pSecConfig->pmk_cache, LEN_PMK);
++		sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PMKSA);
+ 		}
+ 	} else
+ #endif /* MAP_R3 */
+ #endif /* CONFIG_MAP_SUPPORT */
+ 	if (is_pmkid_cache_in_sec_config(pSecConfig)) {
+ 		NdisMoveMemory(pSecConfig->PMK, pSecConfig->pmk_cache, LEN_PMK);
++		sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PMKSA);
+ 	}
+ 
+ 	if (IS_AKM_OWE(pSecConfig->AKMMap) && (pSecConfig->key_deri_alg == SEC_KEY_DERI_SHA384))

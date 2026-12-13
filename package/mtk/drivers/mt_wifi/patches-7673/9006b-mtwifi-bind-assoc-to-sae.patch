@@ -1,0 +1,73 @@
+diff --git a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+index 461f962..0877b0a 100644
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -517,6 +517,30 @@ if (ie_list->ExtCapInfo.dot11MSCSActivated)
+        others - association failed due to resource issue
+     ==========================================================================
+  */
++#ifdef DOT11_SAE_SUPPORT
++static BOOLEAN sae_bind_pmk_to_entry(
++	IN RTMP_ADAPTER *pAd,
++	IN struct wifi_dev *wdev,
++	IN MAC_TABLE_ENTRY *pEntry)
++{
++	UCHAR pmk[LEN_PMK] = {0};
++	UINT32 auth_gen = 0;
++
++	if (!pAd || !wdev || !pEntry)
++		return FALSE;
++
++	if (!sae_get_pmk_for_assoc(&pAd->SaeCfg, wdev->bssid, pEntry->Addr,
++				   pmk, &auth_gen))
++		return FALSE;
++
++	if (!sec_pmk_set(&pEntry->SecConfig, pmk, LEN_PMK, SEC_PMK_SOURCE_SAE))
++		return FALSE;
++
++	pEntry->SecConfig.pmk_gen = auth_gen;
++	return TRUE;
++}
++#endif /* DOT11_SAE_SUPPORT */
++
+ #if defined(HOSTAPD_WPA3_SUPPORT) || defined(HOSTAPD_11R_SUPPORT)
+ USHORT APBuildAssociation
+ #else
+@@ -645,7 +669,7 @@ static USHORT APBuildAssociation
+ 				{
+ #ifndef HOSTAPD_WPA3_SUPPORT
+ #ifdef DOT11_SAE_SUPPORT
+-					INT cacheidx;
++					INT cacheidx = INVALID_PMKID_IDX;
+ 
+ 					if ((StatusCode == MLME_SUCCESS)
+ 						&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+@@ -659,7 +683,8 @@ static USHORT APBuildAssociation
+ 						StatusCode = MLME_INVALID_PMKID;
+ 					else if ((StatusCode == MLME_SUCCESS)
+ 						&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-						&& !sae_get_pmk_cache(&pAd->SaeCfg, wdev->bssid, pEntry->Addr, NULL, NULL))
++						&& (cacheidx == INVALID_PMKID_IDX)
++						&& !sae_bind_pmk_to_entry(pAd, wdev, pEntry))
+ 						StatusCode = MLME_INVALID_PMKID;
+ 
+ #endif /* DOT11_SAE_SUPPORT */
+@@ -679,7 +704,7 @@ static USHORT APBuildAssociation
+ #else
+ 				if (pAd->CommonCfg.bHostapdDisabled) {
+ #ifdef DOT11_SAE_SUPPORT
+-					INT cacheidx;
++					INT cacheidx = INVALID_PMKID_IDX;
+ 
+ 					if ((StatusCode == MLME_SUCCESS)
+ 					&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+@@ -693,7 +718,8 @@ static USHORT APBuildAssociation
+ 						StatusCode = MLME_INVALID_PMKID;
+ 					else if ((StatusCode == MLME_SUCCESS)
+ 					&& IS_AKM_WPA3PSK(pEntry->SecConfig.AKMMap)
+-					&& !sae_get_pmk_cache(&pAd->SaeCfg, wdev->bssid, pEntry->Addr, NULL, NULL))
++					&& (cacheidx == INVALID_PMKID_IDX)
++					&& !sae_bind_pmk_to_entry(pAd, wdev, pEntry))
+ 						StatusCode = MLME_UNSPECIFY_FAIL;
+ #endif /* DOT11_SAE_SUPPORT */
+ #ifdef CONFIG_OWE_SUPPORT

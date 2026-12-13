@@ -1,0 +1,16 @@
+diff --git a/mt_wifi/embedded/mgmt/mgmt_entrytb.c b/mt_wifi/embedded/mgmt/mgmt_entrytb.c
+index fbdd453..3b144cf 100644
+--- a/mt_wifi/embedded/mgmt/mgmt_entrytb.c
++++ b/mt_wifi/embedded/mgmt/mgmt_entrytb.c
+@@ -1893,6 +1893,11 @@ BOOLEAN MacTableDeleteEntry(RTMP_ADAPTER *pAd, USHORT wcid, UCHAR *pAddr)
+ 	tr_entry = &tr_ctl->tr_entry[wcid];
+ 	/*get wdev*/
+ 	wdev = pEntry->wdev;
++
++#ifdef DOT11_SAE_SUPPORT
++	if (IS_ENTRY_CLIENT(pEntry))
++		delete_saeinstance_entry(&pAd->SaeCfg, pEntry);
++#endif
+ #ifdef DOT11N_DRAFT3
+ 	/*20/40 BW sync*/
+ 	bw_2040_sync(pAd, wdev, pEntry, wcid);

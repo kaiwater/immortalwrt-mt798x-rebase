@@ -1,0 +1,40 @@
+diff --git a/mt_wifi/embedded/include/security/sec_cmm.h b/mt_wifi/embedded/include/security/sec_cmm.h
+index bd9e975..66eedcd 100644
+--- a/mt_wifi/embedded/include/security/sec_cmm.h
++++ b/mt_wifi/embedded/include/security/sec_cmm.h
+@@ -397,6 +397,17 @@ typedef struct _HANDSHAKE_PROFILE {
+ } HANDSHAKE_PROFILE, *PHANDSHAKE_PROFILE;
+ 
+ 
++enum {
++	SEC_PMK_SOURCE_NONE = 0,
++	SEC_PMK_SOURCE_PSK,
++	SEC_PMK_SOURCE_SAE,
++	SEC_PMK_SOURCE_PMKSA,
++	SEC_PMK_SOURCE_DOT1X,
++	SEC_PMK_SOURCE_OWE,
++	SEC_PMK_SOURCE_FT,
++	SEC_PMK_SOURCE_DPP
++};
++
+ typedef struct _SECURITY_CONFIG {
+ 	UINT32 AKMMap;
+ 
+@@ -408,9 +419,16 @@ typedef struct _SECURITY_CONFIG {
+ 	UCHAR PairwiseKeyId;
+ 	UCHAR PSK[LEN_PSK + 1]; /* Add "\0" length */
+ 	UCHAR PMK[LEN_MAX_PMK];
++
++	/* PMK lifecycle metadata.  pmk_valid is the only authoritative
++	 * indication that PMK[] may be used for the 4-way handshake.
++	 */
++	BOOLEAN pmk_valid;
++	UINT8 pmk_len;
++	UINT8 pmk_source;
++	UINT32 pmk_gen;
+ #ifdef MAP_R3
+ 	UINT8 ptk_len;
+-	UINT8 pmk_len;
+ #endif /* MAP_R3 */
+ 	UCHAR PTK[LEN_MAX_PTK]; /* 512 bits max, KCK(16)+KEK(16)+TK(32) */
+ 
