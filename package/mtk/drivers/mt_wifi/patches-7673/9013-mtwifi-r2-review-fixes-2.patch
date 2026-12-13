@@ -1,0 +1,198 @@
+diff --git a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+index 36ff272..7b4e09d 100644
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -2194,6 +2194,8 @@ static VOID ap_cmm_peer_assoc_req_action(
+ 
+ 	/* 2. qualify this STA's auth_asoc status in the MAC table, decide StatusCode */
+ 	StatusCode = APBuildAssociation(pAd, pEntry, ie_list, MaxSupportedRate, &Aid, isReassoc);
++	if (StatusCode != MLME_SUCCESS && pEntry && pEntry->Sst != SST_ASSOC)
++		sec_pmk_clear(&pEntry->SecConfig);
+ 
+ 	if (StatusCode == MLME_SUCCESS && (pEntry->Sst == SST_ASSOC)) {
+ 		update_sta_conn_state(pEntry->wdev, pEntry);
+@@ -2971,6 +2973,9 @@ SendAssocResponse:
+ 				pEntry->Sst = SST_AUTH;
+ 				tr_entry->PortSecured = WPA_802_1X_PORT_NOT_SECURED;
+ 				sec_pmk_clear(&pEntry->SecConfig);
++				pEntry->SecConfig.Handshake.WpaState = AS_INITIALIZE;
++				pEntry->SecConfig.Handshake.MsgRetryCounter = 0;
++				deinit_owe_group(&pEntry->SecConfig.owe);
+ 			} else
+ 				FrameLen += owe_len;
+ 		}
+@@ -3038,6 +3043,9 @@ SendAssocResponse:
+ 					pEntry->Sst = SST_AUTH;
+ 					tr_entry->PortSecured = WPA_802_1X_PORT_NOT_SECURED;
+ 					sec_pmk_clear(&pEntry->SecConfig);
++					pEntry->SecConfig.Handshake.WpaState = AS_INITIALIZE;
++					pEntry->SecConfig.Handshake.MsgRetryCounter = 0;
++					deinit_owe_group(&pEntry->SecConfig.owe);
+ 				} else
+ 					FrameLen += owe_len;
+ 			}
+diff --git a/mt_wifi/embedded/security/cmm_sec.c b/mt_wifi/embedded/security/cmm_sec.c
+index 0e489d1..75d18a5 100644
+--- a/mt_wifi/embedded/security/cmm_sec.c
++++ b/mt_wifi/embedded/security/cmm_sec.c
+@@ -3865,8 +3865,8 @@ VOID store_pmkid_cache_in_sec_config(
+ 				pEntry->SecConfig.pmkid = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMKID;
+ 				pEntry->SecConfig.pmk_cache = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMK;
+ 				pEntry->SecConfig.pmk_len =
+-					IS_AKM_SHA384(pEntry->SecConfig.AKMMap) ?
+-					LEN_PMK_SHA384 : LEN_PMK;
++					sec_pmk_expected_len(&pEntry->SecConfig,
++							     pEntry->SecConfig.AKMMap);
+ #endif
+ #ifdef CONFIG_STA_SUPPORT
+ 			{
+diff --git a/mt_wifi/embedded/security/sae.c b/mt_wifi/embedded/security/sae.c
+index 2fedb86..38e9647 100644
+--- a/mt_wifi/embedded/security/sae.c
++++ b/mt_wifi/embedded/security/sae.c
+@@ -4,6 +4,8 @@
+ 
+ #define SAE_ACCEPTED_TIMEOUT	(300 * OS_HZ)
+ 
++static VOID delete_sae_instance_nolock(IN SAE_INSTANCE *pSaeIns);
++
+ BUILD_TIMER_FUNCTION(sae_auth_retransmit);
+ 
+ const SAE_GROUP_OP ecc_group_op = {
+@@ -379,6 +381,7 @@ VOID delete_saeinstance_entry(
+ 	SAE_INSTANCE *pSaeIns = NULL;
+ 	UCHAR *bssid = NULL;
+ 	UINT16 wtbl_max_num = WTBL_MAX_NUM(pSaeCfg->pAd);
++	UINT32 auth_gen;
+ 
+ 	if (!pSaeCfg || !pEntry)
+ 		return;
+@@ -386,6 +389,9 @@ VOID delete_saeinstance_entry(
+ 	if (pEntry->wdev)
+ 		bssid = pEntry->wdev->bssid;
+ 
++	auth_gen = pEntry->SecConfig.sae_auth_gen;
++
++	NdisAcquireSpinLock(&pSaeCfg->sae_cfg_lock);
+ 	for (i = 0; i < wtbl_max_num; i++) {
+ 		pSaeIns = &pSaeCfg->sae_ins[i];
+ 		if (pSaeIns->valid == FALSE)
+@@ -397,9 +403,13 @@ VOID delete_saeinstance_entry(
+ 		if (bssid && !NdisEqualMemory(pSaeIns->bssid, bssid, MAC_ADDR_LEN))
+ 			continue;
+ 
+-		delete_sae_instance(pSaeIns);
++		if (auth_gen && pSaeIns->auth_gen != auth_gen)
++			continue;
++
++		delete_sae_instance_nolock(pSaeIns);
+ 		break;
+ 	}
++	NdisReleaseSpinLock(&pSaeCfg->sae_cfg_lock);
+ }
+ 
+ /*******************************/
+@@ -542,29 +552,12 @@ SAE_INSTANCE *create_sae_instance(
+ }
+ 
+ 
+-VOID delete_sae_instance(
++static VOID delete_sae_instance_nolock(
+ 	IN SAE_INSTANCE *pSaeIns)
+ {
+-	SAE_CFG *pSaeCfg = NULL;
++	SAE_CFG *pSaeCfg = pSaeIns->pParentSaeCfg;
+ 	BOOLEAN Cancelled;
+ 
+-	MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_DEBUG,
+-			 "==> %s()\n", __func__);
+-
+-	if (pSaeIns == NULL) {
+-		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,
+-			 " pSaeIns is NULL\n");
+-		return;
+-	}
+-
+-	pSaeCfg = pSaeIns->pParentSaeCfg;
+-	if (pSaeCfg == NULL) {
+-		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,
+-			 " pSaeCfg is NULL\n");
+-		return;
+-	}
+-
+-	NdisAcquireSpinLock(&pSaeCfg->sae_cfg_lock);
+ 	RTMPReleaseTimer(&pSaeIns->sae_retry_timer, &Cancelled);
+ 	pSaeIns->valid = FALSE;
+ 	pSaeIns->removable = FALSE;
+@@ -591,6 +584,31 @@ VOID delete_sae_instance(
+ 	}
+ 	NdisZeroMemory(pSaeIns, sizeof(SAE_INSTANCE));
+ 	pSaeCfg->total_ins--;
++}
++
++VOID delete_sae_instance(
++	IN SAE_INSTANCE *pSaeIns)
++{
++	SAE_CFG *pSaeCfg = NULL;
++
++	MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_DEBUG,
++			 "==> %s()\n", __func__);
++
++	if (pSaeIns == NULL) {
++		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,
++			 " pSaeIns is NULL\n");
++		return;
++	}
++
++	pSaeCfg = pSaeIns->pParentSaeCfg;
++	if (pSaeCfg == NULL) {
++		MTWF_DBG(NULL, DBG_CAT_SEC, CATSEC_SAE, DBG_LVL_ERROR,
++			 " pSaeCfg is NULL\n");
++		return;
++	}
++
++	NdisAcquireSpinLock(&pSaeCfg->sae_cfg_lock);
++	delete_sae_instance_nolock(pSaeIns);
+ 	NdisReleaseSpinLock(&pSaeCfg->sae_cfg_lock);
+ 	return;
+ }
+@@ -1655,17 +1673,23 @@ BOOLEAN sae_get_pmk_for_assoc(
+ 		if (pSaeIns->valid == FALSE)
+ 			continue;
+ 
+-		if (!RTMPEqualMemory(pSaeIns->own_mac, own_mac, MAC_ADDR_LEN) ||
+-		    !RTMPEqualMemory(pSaeIns->peer_mac, peer_mac, MAC_ADDR_LEN))
+-			continue;
+-
+-		if (pSaeIns->state != SAE_ACCEPTED || pSaeIns->consumed)
++		if (RTMPEqualMemory(pSaeIns->own_mac, own_mac, MAC_ADDR_LEN) &&
++		    RTMPEqualMemory(pSaeIns->peer_mac, peer_mac, MAC_ADDR_LEN))
+ 			break;
++		pSaeIns = NULL;
++	}
+ 
+-		if (pSaeIns->accepted_at &&
+-		    ((now - pSaeIns->accepted_at) > SAE_ACCEPTED_TIMEOUT))
+-			break;
++	/* Preserve search_sae_instance() semantics: while a new SAE instance
++	 * is in progress, an older ACCEPTED instance is represented through
++	 * same_mac_ins and must not be used for this association.
++	 */
++	if (pSaeIns && pSaeIns->state == SAE_ACCEPTED && pSaeIns->same_mac_ins)
++		pSaeIns = pSaeIns->same_mac_ins;
+ 
++	if (pSaeIns && pSaeIns->valid &&
++	    pSaeIns->state == SAE_ACCEPTED && !pSaeIns->consumed &&
++	    (!pSaeIns->accepted_at ||
++	     ((now - pSaeIns->accepted_at) <= SAE_ACCEPTED_TIMEOUT))) {
+ 		if (pmk)
+ 			NdisMoveMemory(pmk, pSaeIns->pmk, LEN_PMK);
+ 
+@@ -1673,7 +1697,6 @@ BOOLEAN sae_get_pmk_for_assoc(
+ 			*auth_gen = pSaeIns->auth_gen;
+ 
+ 		found = TRUE;
+-		break;
+ 	}
+ 	NdisReleaseSpinLock(&pSaeCfg->sae_cfg_lock);
+ 

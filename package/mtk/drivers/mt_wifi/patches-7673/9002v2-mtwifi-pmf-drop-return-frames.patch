@@ -1,0 +1,41 @@
+diff --git a/mt_wifi/embedded/ap/ap_mlme.c b/mt_wifi/embedded/ap/ap_mlme.c
+index e09f1a2..61ac62d 100644
+--- a/mt_wifi/embedded/ap/ap_mlme.c
++++ b/mt_wifi/embedded/ap/ap_mlme.c
+@@ -758,6 +758,16 @@ BOOLEAN APMsgTypeSubst(
+ 	case SUBTYPE_ACTION:
+ 	case SUBTYPE_ACTION_NO_ACK:
+ 		*Machine = ACTION_STATE_MACHINE;
++		/* A category with the MSB set is a return frame from a peer that
++		 * did not recognize the request; it must not be dispatched as a
++		 * new action request.
++		 */
++		if (pFrame->Octet[0] & 0x80) {
++			MTWF_DBG(pAd, DBG_CAT_AP, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++				 "drop action return frame (category 0x%x)\n",
++				 pFrame->Octet[0]);
++			return FALSE;
++		}
+ 		/*  Sometimes Sta will return with category bytes with MSB = 1, if they receive catogory out of their support */
+ #ifdef P2P_SUPPORT
+ 
+diff --git a/mt_wifi/embedded/common/mlme.c b/mt_wifi/embedded/common/mlme.c
+index f1efd20..dfabf2e 100644
+--- a/mt_wifi/embedded/common/mlme.c
++++ b/mt_wifi/embedded/common/mlme.c
+@@ -6685,6 +6685,15 @@ BOOLEAN MsgTypeSubst(RTMP_ADAPTER *pAd, FRAME_802_11 *pFrame, INT *Machine, INT
+ 	case SUBTYPE_ACTION:
+ 	case SUBTYPE_ACTION_NO_ACK:
+ 		*Machine = ACTION_STATE_MACHINE;
++		/* Return frames use the category MSB; do not dispatch them as
++		 * new action requests.
++		 */
++		if (pFrame->Octet[0] & 0x80) {
++			MTWF_DBG(pAd, DBG_CAT_MLME, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++				 "drop action return frame (category 0x%x)\n",
++				 pFrame->Octet[0]);
++			return FALSE;
++		}
+ #ifdef DOT11R_FT_SUPPORT
+ 
+ 		if ((pFrame->Octet[0] & 0x7F) == FT_CATEGORY_BSS_TRANSITION) {
