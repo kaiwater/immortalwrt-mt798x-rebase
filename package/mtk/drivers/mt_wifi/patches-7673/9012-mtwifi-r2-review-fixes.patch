@@ -1,0 +1,334 @@
+diff --git a/mt_wifi/embedded/ap/ap_sec.c b/mt_wifi/embedded/ap/ap_sec.c
+index 9c33ece..24e26b5 100644
+--- a/mt_wifi/embedded/ap/ap_sec.c
++++ b/mt_wifi/embedded/ap/ap_sec.c
+@@ -417,8 +417,7 @@ INT ap_key_table_init(
+ 			   || IS_CIPHER_GCMP128(pSecConfig->GroupCipher)
+ 			   || IS_CIPHER_GCMP256(pSecConfig->GroupCipher)) {
+ 		/* Calculate PMK */
+-		SetWPAPSKKey(pAd, pSecConfig->PSK, strlen(pSecConfig->PSK), (PUCHAR) pMbss->Ssid, pMbss->SsidLen, pSecConfig->PMK);
+-		if (pSecConfig->PSK[0] != '\0')
++		if (SetWPAPSKKey(pAd, pSecConfig->PSK, strlen(pSecConfig->PSK), (PUCHAR) pMbss->Ssid, pMbss->SsidLen, pSecConfig->PMK))
+ 			sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PSK);
+ 		else
+ 			sec_pmk_clear(pSecConfig);
+@@ -1137,7 +1136,9 @@ VOID WpaSend(RTMP_ADAPTER *pAdapter, UCHAR *pPacket, ULONG Len)
+ 					os_move_mem(&pEntry->SecConfig.PMK,
+ 						    &pAdapter->ApCfg.MBSSID[pEntry->func_tb_idx].wdev.SecConfig.PMK,
+ 						    pmk_len);
+-					sec_pmk_commit(&pEntry->SecConfig, pmk_len, SEC_PMK_SOURCE_DOT1X);
++					sec_pmk_commit(&pEntry->SecConfig, pmk_len,
++						       IS_AKM_1X(pEntry->SecConfig.AKMMap) ?
++						       SEC_PMK_SOURCE_DOT1X : SEC_PMK_SOURCE_PSK);
+ 					WPABuildPairMsg1(pAdapter, &pEntry->SecConfig, pEntry);
+ 				}
+ 			} else {
+diff --git a/mt_wifi/embedded/ap/ap_wds.c b/mt_wifi/embedded/ap/ap_wds.c
+index a930fad..e51622a 100644
+--- a/mt_wifi/embedded/ap/ap_wds.c
++++ b/mt_wifi/embedded/ap/ap_wds.c
+@@ -795,8 +795,7 @@ VOID AsicUpdateWdsEncryption(RTMP_ADAPTER *pAd, UINT16 wcid)
+ 			   || IS_CIPHER_GCMP128(pSecConfig->PairwiseCipher)
+ 			   || IS_CIPHER_GCMP256(pSecConfig->PairwiseCipher)) {
+ 		/* Calculate Key */
+-		SetWPAPSKKey(pAd, pSecConfig->PSK, strlen(pSecConfig->PSK), (PUCHAR) RALINK_PASSPHRASE, sizeof(RALINK_PASSPHRASE), pSecConfig->PMK);
+-		if (pSecConfig->PSK[0] != '\0')
++		if (SetWPAPSKKey(pAd, pSecConfig->PSK, strlen(pSecConfig->PSK), (PUCHAR) RALINK_PASSPHRASE, sizeof(RALINK_PASSPHRASE), pSecConfig->PMK))
+ 			sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PSK);
+ 		else
+ 			sec_pmk_clear(pSecConfig);
+diff --git a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+index b9cddb5..36ff272 100644
+--- a/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/ap_mgmt_assoc.c
+@@ -536,7 +536,7 @@ static BOOLEAN sae_bind_pmk_to_entry(
+ 	if (!sec_pmk_set(&pEntry->SecConfig, pmk, LEN_PMK, SEC_PMK_SOURCE_SAE))
+ 		return FALSE;
+ 
+-	pEntry->SecConfig.pmk_gen = auth_gen;
++	pEntry->SecConfig.sae_auth_gen = auth_gen;
+ 	return TRUE;
+ }
+ #endif /* DOT11_SAE_SUPPORT */
+@@ -2966,6 +2966,11 @@ SendAssocResponse:
+ 				MTWF_DBG(pAd, DBG_CAT_AP, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+ 					 "OWE DH IE build failed, reject association\n");
+ 				StatusCode = MLME_UNSPECIFY_FAIL;
++				NdisMoveMemory(pOutBuffer + sizeof(HEADER_802_11) + 2,
++					       &StatusCode, sizeof(StatusCode));
++				pEntry->Sst = SST_AUTH;
++				tr_entry->PortSecured = WPA_802_1X_PORT_NOT_SECURED;
++				sec_pmk_clear(&pEntry->SecConfig);
+ 			} else
+ 				FrameLen += owe_len;
+ 		}
+@@ -3028,6 +3033,11 @@ SendAssocResponse:
+ 					MTWF_DBG(pAd, DBG_CAT_AP, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+ 						 "OWE DH IE build failed, reject association\n");
+ 					StatusCode = MLME_UNSPECIFY_FAIL;
++					NdisMoveMemory(pOutBuffer + sizeof(HEADER_802_11) + 2,
++						       &StatusCode, sizeof(StatusCode));
++					pEntry->Sst = SST_AUTH;
++					tr_entry->PortSecured = WPA_802_1X_PORT_NOT_SECURED;
++					sec_pmk_clear(&pEntry->SecConfig);
+ 				} else
+ 					FrameLen += owe_len;
+ 			}
+diff --git a/mt_wifi/embedded/fsm/sta_mgmt_assoc.c b/mt_wifi/embedded/fsm/sta_mgmt_assoc.c
+index 265b1ef..300bfc7 100644
+--- a/mt_wifi/embedded/fsm/sta_mgmt_assoc.c
++++ b/mt_wifi/embedded/fsm/sta_mgmt_assoc.c
+@@ -697,7 +697,9 @@ static VOID sta_mlme_assoc_req_action(
+ 					pAPEntry->SecConfig.PmfCfg.PMFSHA256 = pEntryFromApcli->SecConfig.PmfCfg.PMFSHA256;
+ 				}
+ 				NdisMoveMemory(pAPEntry->SecConfig.PMK, rept->rept_PMK, LEN_PMK);
+-				sec_pmk_commit(&pAPEntry->SecConfig, LEN_PMK, SEC_PMK_SOURCE_PSK);
++				sec_pmk_commit(&pAPEntry->SecConfig, LEN_PMK,
++					       IS_AKM_SAE(pAPEntry->SecConfig.AKMMap) ?
++					       SEC_PMK_SOURCE_SAE : SEC_PMK_SOURCE_PSK);
+ 				pAPEntry->SecConfig.PmfCfg.MFPR = TRUE;
+ 				pAPEntry->SecConfig.PmfCfg.MFPC = TRUE;
+ 				hex_dump_with_lvl("repeater mode: SecConfig.PMK:", (char *)pAPEntry->SecConfig.PMK, LEN_PMK, DBG_LVL_INFO);
+@@ -1692,6 +1694,8 @@ static VOID sta_mlme_assoc_req_action(
+ 			if (init_owe_group(owe, group) == 0) {
+ 				MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_OWE, DBG_LVL_ERROR,
+ 					"init_owe_group failed. shall not happen!\n");
++				assoc_fsm_state_transition(wdev, ASSOC_IDLE);
++				cntl_auth_assoc_conf(wdev, CNTL_MLME_ASSOC_CONF, MLME_UNSPECIFY_FAIL);
+ 				MlmeFreeMemory(pOutBuffer);
+ 				return;
+ 			}
+@@ -1702,6 +1706,8 @@ static VOID sta_mlme_assoc_req_action(
+ 				MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_OWE, DBG_LVL_ERROR,
+ 					"OWE DH IE build failed, abort association request\n");
+ 				deinit_owe_group(owe);
++				assoc_fsm_state_transition(wdev, ASSOC_IDLE);
++				cntl_auth_assoc_conf(wdev, CNTL_MLME_ASSOC_CONF, MLME_UNSPECIFY_FAIL);
+ 				MlmeFreeMemory(pOutBuffer);
+ 				return;
+ 			}
+diff --git a/mt_wifi/embedded/include/security/sec.h b/mt_wifi/embedded/include/security/sec.h
+index 4a11688..057b261 100644
+--- a/mt_wifi/embedded/include/security/sec.h
++++ b/mt_wifi/embedded/include/security/sec.h
+@@ -205,11 +205,6 @@ BOOLEAN sec_pmk_is_valid(
+ 	IN struct _SECURITY_CONFIG *pSecConfig,
+ 	IN UINT32 akm);
+ 
+-BOOLEAN sec_pmk_matches_session(
+-	IN struct _SECURITY_CONFIG *pSecConfig,
+-	IN UINT32 akm,
+-	IN UINT32 gen);
+-
+ BOOLEAN sec_pmk_recover_cache(
+ 	IN struct _SECURITY_CONFIG *pSecConfig);
+ 
+diff --git a/mt_wifi/embedded/include/security/sec_cmm.h b/mt_wifi/embedded/include/security/sec_cmm.h
+index 66eedcd..3a1380e 100644
+--- a/mt_wifi/embedded/include/security/sec_cmm.h
++++ b/mt_wifi/embedded/include/security/sec_cmm.h
+@@ -427,6 +427,7 @@ typedef struct _SECURITY_CONFIG {
+ 	UINT8 pmk_len;
+ 	UINT8 pmk_source;
+ 	UINT32 pmk_gen;
++	UINT32 sae_auth_gen;
+ #ifdef MAP_R3
+ 	UINT8 ptk_len;
+ #endif /* MAP_R3 */
+diff --git a/mt_wifi/embedded/mgmt/mgmt_entrytb.c b/mt_wifi/embedded/mgmt/mgmt_entrytb.c
+index 3b144cf..ae1e625 100644
+--- a/mt_wifi/embedded/mgmt/mgmt_entrytb.c
++++ b/mt_wifi/embedded/mgmt/mgmt_entrytb.c
+@@ -1895,7 +1895,8 @@ BOOLEAN MacTableDeleteEntry(RTMP_ADAPTER *pAd, USHORT wcid, UCHAR *pAddr)
+ 	wdev = pEntry->wdev;
+ 
+ #ifdef DOT11_SAE_SUPPORT
+-	if (IS_ENTRY_CLIENT(pEntry))
++	if (IS_ENTRY_CLIENT(pEntry) && pEntry->wdev &&
++	    NdisEqualMemory(pEntry->Addr, pAddr, MAC_ADDR_LEN))
+ 		delete_saeinstance_entry(&pAd->SaeCfg, pEntry);
+ #endif
+ #ifdef DOT11N_DRAFT3
+diff --git a/mt_wifi/embedded/security/cmm_sec.c b/mt_wifi/embedded/security/cmm_sec.c
+index 162896b..0e489d1 100644
+--- a/mt_wifi/embedded/security/cmm_sec.c
++++ b/mt_wifi/embedded/security/cmm_sec.c
+@@ -3799,18 +3799,30 @@ BOOLEAN sec_pmk_is_valid(
+ 	if (pSecConfig->pmk_len != sec_pmk_expected_len(pSecConfig, akm))
+ 		return FALSE;
+ 
+-	return TRUE;
+-}
+-
+-BOOLEAN sec_pmk_matches_session(
+-	IN struct _SECURITY_CONFIG *pSecConfig,
+-	IN UINT32 akm,
+-	IN UINT32 gen)
+-{
+-	if (!sec_pmk_is_valid(pSecConfig, akm))
++	switch (pSecConfig->pmk_source) {
++	case SEC_PMK_SOURCE_PSK:
++		if (!(IS_AKM_WPA1PSK(akm) || IS_AKM_WPA2PSK(akm)))
++			return FALSE;
++		break;
++	case SEC_PMK_SOURCE_SAE:
++		if (!IS_AKM_SAE(akm))
++			return FALSE;
++		break;
++	case SEC_PMK_SOURCE_OWE:
++		if (!IS_AKM_OWE(akm))
++			return FALSE;
++		break;
++	case SEC_PMK_SOURCE_DOT1X:
++		if (!IS_AKM_1X(akm))
++			return FALSE;
++		break;
++	case SEC_PMK_SOURCE_PMKSA:
++		break;
++	default:
+ 		return FALSE;
++	}
+ 
+-	return (pSecConfig->pmk_gen == gen);
++	return TRUE;
+ }
+ 
+ BOOLEAN sec_pmk_recover_cache(
+@@ -3847,13 +3859,14 @@ VOID store_pmkid_cache_in_sec_config(
+ 	if (cache_idx == INVALID_PMKID_IDX) {
+ 		pEntry->SecConfig.pmkid = NULL;
+ 		pEntry->SecConfig.pmk_cache = NULL;
+-		pEntry->SecConfig.pmk_len = 0;
+ 	} else {
+ 		if (IS_ENTRY_CLIENT(pEntry)) {
+ #ifdef CONFIG_AP_SUPPORT
+ 				pEntry->SecConfig.pmkid = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMKID;
+ 				pEntry->SecConfig.pmk_cache = pAd->ApCfg.PMKIDCache.BSSIDInfo[cache_idx].PMK;
+-				pEntry->SecConfig.pmk_len = LEN_PMK;
++				pEntry->SecConfig.pmk_len =
++					IS_AKM_SHA384(pEntry->SecConfig.AKMMap) ?
++					LEN_PMK_SHA384 : LEN_PMK;
+ #endif
+ #ifdef CONFIG_STA_SUPPORT
+ 			{
+@@ -3862,8 +3875,9 @@ VOID store_pmkid_cache_in_sec_config(
+ 				if (pStaCfg) {
+ 					pEntry->SecConfig.pmkid = pStaCfg->SavedPMK[cache_idx].PMKID;
+ 					pEntry->SecConfig.pmk_cache = pStaCfg->SavedPMK[cache_idx].PMK;
+-					pEntry->SecConfig.pmk_len = pStaCfg->SavedPMK[cache_idx].pmk_len ?
+-						pStaCfg->SavedPMK[cache_idx].pmk_len : LEN_PMK;
++					pEntry->SecConfig.pmk_len =
++						(pStaCfg->SavedPMK[cache_idx].pmk_len == LEN_PMK_SHA384) ?
++						LEN_PMK_SHA384 : LEN_PMK;
+ 				} else
+ 					MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+ 							"pStaCfg is null\n");
+diff --git a/mt_wifi/embedded/security/cmm_wpa.c b/mt_wifi/embedded/security/cmm_wpa.c
+index c0a5e4e..c7671f1 100644
+--- a/mt_wifi/embedded/security/cmm_wpa.c
++++ b/mt_wifi/embedded/security/cmm_wpa.c
+@@ -6181,18 +6181,10 @@ VOID PeerPairMsg1Action(
+ #ifdef CONFIG_MAP_SUPPORT
+ #ifdef MAP_R3
+ 	if (IS_MAP_ENABLE(pAd) && IS_MAP_R3_ENABLE(pAd)) {
+-		if (is_pmkid_cache_in_sec_config(pSecConfig)) {
+-			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_INFO, "PMKID cached copy PMK from it\n");
+-			NdisMoveMemory(pSecConfig->PMK, pSecConfig->pmk_cache, LEN_PMK);
+-		sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PMKSA);
+-		}
+-	} else
++		/* PMKSA recovery already done at function entry. */
++	}
+ #endif /* MAP_R3 */
+ #endif /* CONFIG_MAP_SUPPORT */
+-	if (is_pmkid_cache_in_sec_config(pSecConfig)) {
+-		NdisMoveMemory(pSecConfig->PMK, pSecConfig->pmk_cache, LEN_PMK);
+-		sec_pmk_commit(pSecConfig, LEN_PMK, SEC_PMK_SOURCE_PMKSA);
+-	}
+ 
+ 	if (IS_AKM_OWE(pSecConfig->AKMMap) && (pSecConfig->key_deri_alg == SEC_KEY_DERI_SHA384))
+ 		len_ptk = LEN_OWE_PTK_SHA384;
+@@ -7541,9 +7533,16 @@ static VOID WpaEAPOLKeyAction(
+ 	if (pEntry->wdev) {
+ 		if ((pEntry->wdev->wdev_type == WDEV_TYPE_AP && peerKeyInfo.KeyAck) ||
+ 		    (pEntry->wdev->wdev_type == WDEV_TYPE_STA && !peerKeyInfo.KeyAck)) {
+-			MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
+-				 "drop EAPOL-Key with inconsistent role from "MACSTR"\n",
+-				 MAC2STR(pHeader->Addr2));
++			static ULONG last_role_log;
++			ULONG now = 0;
++
++			NdisGetSystemUpTime(&now);
++			if (!last_role_log || (now - last_role_log) > (5 * OS_HZ)) {
++				MTWF_DBG(pAd, DBG_CAT_SEC, DBG_SUBCAT_ALL, DBG_LVL_WARN,
++					 "drop EAPOL-Key with inconsistent role from "MACSTR"\n",
++					 MAC2STR(pHeader->Addr2));
++				last_role_log = now;
++			}
+ 			return;
+ 		}
+ 	}
+diff --git a/mt_wifi/embedded/security/sae.c b/mt_wifi/embedded/security/sae.c
+index db9d7e2..2fedb86 100644
+--- a/mt_wifi/embedded/security/sae.c
++++ b/mt_wifi/embedded/security/sae.c
+@@ -1637,25 +1637,47 @@ BOOLEAN sae_get_pmk_for_assoc(
+ 	OUT UCHAR *pmk,
+ 	OUT UINT32 *auth_gen)
+ {
+-	SAE_INSTANCE *pSaeIns = search_sae_instance(pSaeCfg, own_mac, peer_mac);
++	SAE_INSTANCE *pSaeIns = NULL;
++	UINT32 i;
++	UINT16 wtbl_max_num = 0;
+ 	ULONG now = 0;
++	BOOLEAN found = FALSE;
+ 
+-	if (!pSaeIns || pSaeIns->state != SAE_ACCEPTED || pSaeIns->consumed)
++	if (!pSaeCfg || !own_mac || !peer_mac)
+ 		return FALSE;
+ 
+-	if (pSaeIns->accepted_at) {
+-		NdisGetSystemUpTime(&now);
+-		if ((now - pSaeIns->accepted_at) > SAE_ACCEPTED_TIMEOUT)
+-			return FALSE;
+-	}
++	wtbl_max_num = WTBL_MAX_NUM(pSaeCfg->pAd);
++	NdisGetSystemUpTime(&now);
+ 
+-	if (pmk)
+-		NdisMoveMemory(pmk, pSaeIns->pmk, LEN_PMK);
++	NdisAcquireSpinLock(&pSaeCfg->sae_cfg_lock);
++	for (i = 0; i < wtbl_max_num; i++) {
++		pSaeIns = &pSaeCfg->sae_ins[i];
++		if (pSaeIns->valid == FALSE)
++			continue;
+ 
+-	if (auth_gen)
+-		*auth_gen = pSaeIns->auth_gen;
++		if (!RTMPEqualMemory(pSaeIns->own_mac, own_mac, MAC_ADDR_LEN) ||
++		    !RTMPEqualMemory(pSaeIns->peer_mac, peer_mac, MAC_ADDR_LEN))
++			continue;
+ 
+-	return TRUE;
++		if (pSaeIns->state != SAE_ACCEPTED || pSaeIns->consumed)
++			break;
++
++		if (pSaeIns->accepted_at &&
++		    ((now - pSaeIns->accepted_at) > SAE_ACCEPTED_TIMEOUT))
++			break;
++
++		if (pmk)
++			NdisMoveMemory(pmk, pSaeIns->pmk, LEN_PMK);
++
++		if (auth_gen)
++			*auth_gen = pSaeIns->auth_gen;
++
++		found = TRUE;
++		break;
++	}
++	NdisReleaseSpinLock(&pSaeCfg->sae_cfg_lock);
++
++	return found;
+ }
+ 
+ static int comeback_token_hash(SAE_CFG *SaeCfg, SAE_INSTANCE *pSaeIns,
