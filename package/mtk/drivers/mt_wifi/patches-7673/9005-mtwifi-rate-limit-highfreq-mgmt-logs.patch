@@ -113,7 +113,7 @@ index de3db35..203c45a 100644
  			return MLME_CANNOT_SUPPORT_CAP;
  		}
 diff --git a/mt_wifi/include/common/debug.h b/mt_wifi/include/common/debug.h
-index ab03ba0..ec00b6d 100644
+index ab03ba0..18c72ba 100644
 --- a/mt_wifi/include/common/debug.h
 +++ b/mt_wifi/include/common/debug.h
 @@ -30,6 +30,9 @@
@@ -126,13 +126,7 @@ index ab03ba0..ec00b6d 100644
  
  /* */
  /*  Debug information verbosity: lower values indicate higher urgency */
-@@ -221,15 +224,40 @@ extern UINT32		DebugSubCategory[DBG_LVL_MAX + 1][32];
- /* Printing log without prefix, NP: No prefix */
- #define MTWF_DBG_NP(Category, SubCategory, Level, ...)	\
- 	do {	\
--		if (((0x1 << Category) & DebugCategory)		\
-+		if ((0x1 << Category) & (DebugCategory)	\
- 			&& (SubCategory & DebugSubCategory[Level][Category]))	\
+@@ -226,10 +229,35 @@ extern UINT32		DebugSubCategory[DBG_LVL_MAX + 1][32];
  			MTWF_PRINT(__VA_ARGS__);	\
  	} while (0)
  
