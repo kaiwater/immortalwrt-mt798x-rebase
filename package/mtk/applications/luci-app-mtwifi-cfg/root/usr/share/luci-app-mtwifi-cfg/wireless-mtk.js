@@ -191,7 +191,8 @@ function render_modal_status(node, radioNet) {
 		_('BSSID'),      is_assoc ? bssid : null,
 		_('Encryption'), is_assoc ? radioNet.getActiveEncryption() || _('None') : null,
 		_('Channel'),    is_assoc ? '%d (%.3f %s)'.format(radioNet.getChannel(), radioNet.getFrequency() || 0, _('GHz')) : null,
-		_('Tx-Power'),   is_assoc ? '%d %s'.format(radioNet.getTXPower(), _('dBm')) : null,
+		hwtype == 'mtwifi' ? _('Reported TX power') : _('Tx-Power'),
+		                 is_assoc ? '%d %s'.format(radioNet.getTXPower(), _('dBm')) : null,
 		_('Signal'),     (is_assoc && (hwtype != 'mtwifi')) ? '%d %s'.format(radioNet.getSignal(), _('dBm')) : null,
 		_('Noise'),      (is_assoc && noise != null) ? '%d %s'.format(noise, _('dBm')) : null,
 		_('Bitrate'),    is_assoc ? '%.1f %s'.format(radioNet.getBitRate() || 0, _('Mbit/s')) : null,
@@ -581,6 +582,33 @@ var CBIWifiFrequencyValue = form.Value.extend({
 		}
 	}
 });
+
+// mt_wifi 7.6.7.3: TxPowerDropCtrl() in embedded/common/cmm_info.c.
+// Keep the exact UCI key for the current step to avoid changing old profiles.
+function addMtwifiPowerChoices(option, current) {
+	var steps = [
+		// Lower bound, upper bound, preferred UCI value, reduction in dB
+		[61, 90, 90, 1],
+		[31, 60, 40, 3],
+		[16, 30, 30, 6],
+		[10, 15, 15, 9],
+		[1,   9,  9, 12]
+	];
+
+	option.value('', _('Default (0 dB)'));
+	if (current === '0')
+		option.value('0', _('Default (UCI 0)'));
+	option.value('100', _('0 dB (UCI 100, control off)'));
+
+	// 91..99 also give zero reduction, but leave PERCENTAGEenable set.
+	if (current >= 91 && current < 100)
+		option.value(current, _('0 dB (UCI %s, control on)').format(current));
+
+	steps.forEach(function(step) {
+		var value = current >= step[0] && current <= step[1] ? current : String(step[2]);
+		option.value(value, _('%d dB (UCI %s)').format(step[3], value));
+	});
+}
 
 var CBIWifiTxPowerValue = form.ListValue.extend({
 	callTxPowerList: rpc.declare({
@@ -1050,9 +1078,10 @@ return view.extend({
 						o.placeholder = 100;
 					}
 
-					o = ss.taboption('advanced', form.Value, 'txpower', _('Maximum transmit power'));
-					o.datatype = 'range(1,100)';
-					o.placeholder = 100;
+					o = ss.taboption('advanced', form.ListValue, 'txpower', _('Transmit power reduction'),
+						_('Reduction from the per-rate power target. UCI values select steps, not dBm. The reported dBm value may differ by rate.'));
+					o.rmempty = true;
+					addMtwifiPowerChoices(o, uci.get('wireless', radioNet.getWifiDeviceName(), 'txpower'));
 				}
 
 				o = s.option(form.SectionValue, '_device', form.NamedSection, radioNet.getName(), 'wifi-iface', _('Interface Configuration'));
