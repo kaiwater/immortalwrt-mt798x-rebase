@@ -606,7 +606,7 @@ function addMtwifiPowerChoices(option, current) {
 
 	steps.forEach(function(step) {
 		var value = current >= step[0] && current <= step[1] ? current : String(step[2]);
-		option.value(value, _('%d dB (UCI %s)').format(step[3], value));
+		option.value(value, '-' + _('%d dB (UCI %s)').format(step[3], value));
 	});
 }
 
