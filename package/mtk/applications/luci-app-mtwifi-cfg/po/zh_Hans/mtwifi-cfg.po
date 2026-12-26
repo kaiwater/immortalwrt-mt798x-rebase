@@ -39,3 +39,27 @@ msgstr "无线网络设置错误"
 
 msgid "At least one MBSSID needs to be reserved"
 msgstr "至少需要保留1个MBSSID"
+
+msgid "Reported TX power"
+msgstr "驱动上报的发射功率"
+
+msgid "Transmit power reduction"
+msgstr "发射功率衰减"
+
+msgid "Reduction from the per-rate power target. UCI values select steps, not dBm. The reported dBm value may differ by rate."
+msgstr "相对于各速率目标功率的衰减量。UCI 数值用于选择档位，单位并非 dBm。不同速率的发射功率可能不同。"
+
+msgid "Default (0 dB)"
+msgstr "默认（0 dB）"
+
+msgid "0 dB (UCI 100, control off)"
+msgstr "0 dB（UCI 100，关闭百分比调节）"
+
+msgid "0 dB (UCI %s, control on)"
+msgstr "0 dB（UCI %s，开启百分比调节）"
+
+msgid "%d dB (UCI %s)"
+msgstr "%d dB（UCI %s）"
+
+msgid "Default (UCI 0)"
+msgstr "默认（UCI 0）"
