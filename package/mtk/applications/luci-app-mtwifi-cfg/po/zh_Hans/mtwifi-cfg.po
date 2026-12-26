@@ -59,7 +59,7 @@ msgid "0 dB (UCI %s, control on)"
 msgstr "0 dB（UCI %s，开启百分比调节）"
 
 msgid "%d dB (UCI %s)"
-msgstr "%d dB（UCI %s）"
+msgstr "%d dB (UCI %s)"
 
 msgid "Default (UCI 0)"
 msgstr "默认（UCI 0）"
